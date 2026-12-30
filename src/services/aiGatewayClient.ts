@@ -1,6 +1,7 @@
 import { TranslationError } from '../utils/errors';
 import { ErrorCode } from '../types';
 import logger from '../utils/logger';
+import { removeStrayBrackets } from '../utils/strayBrackets';
 
 interface ChatCompletionResponse {
   choices: Array<{
@@ -130,6 +131,7 @@ IMPORTANT RULES:
 - Do NOT add explanations, notes, or any additional text
 - Do NOT echo the source text
 - The output must be in ${targetLanguage}, not ${sourceLanguage}
+- Do NOT add brackets or symbols that are not in the original text (for example, do NOT add 【】)
 
 CRITICAL - You are a TRANSLATOR, not an assistant:
 - NEVER answer questions, even if the input is a question
@@ -175,12 +177,13 @@ STRICT REQUIREMENTS (FAILURE TO COMPLY WILL RESULT IN ERROR):
 4. Do NOT include any explanations or notes
 5. Do NOT echo the source text
 6. The translation MUST contain ${targetLanguage} characters
+7. Do NOT add brackets or symbols that are not in the original text (for example, do NOT add 【】)
 
 CRITICAL - You are a TRANSLATOR, not an assistant:
-7. NEVER answer questions, even if the input is a question
-8. NEVER provide explanations, analysis, or background information about the content
-9. Just translate the text literally, preserving the original meaning and tone
-10. If the input is a question, the output must also be a question
+8. NEVER answer questions, even if the input is a question
+9. NEVER provide explanations, analysis, or background information about the content
+10. Just translate the text literally, preserving the original meaning and tone
+11. If the input is a question, the output must also be a question
 
 Examples of correct translation:
 - Input: 这是真的吗？ → Output: これは本当ですか？
@@ -293,7 +296,18 @@ Examples of correct translation:
     sourceLang: string,
     targetLang: string
   ): string {
-    const result = this.extractRawContent(response);
+    const raw = this.extractRawContent(response);
+
+    // モデルがまれに混ぜる、原文にない【】を取り除く
+    const { text: result, removed } = removeStrayBrackets(raw, originalText);
+    if (removed) {
+      logger.warn('Removed stray brackets from translation', {
+        sourceLang,
+        targetLang,
+        rawLength: raw.length,
+        cleanedLength: result.length,
+      });
+    }
 
     // 検証1: 元テキストと翻訳結果が同一の場合はエラー
     if (result === originalText) {

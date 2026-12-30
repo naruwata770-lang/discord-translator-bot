@@ -1,6 +1,7 @@
 import { AiGatewayClient } from './aiGatewayClient';
 import { TranslationError } from '../utils/errors';
 import { ErrorCode } from '../types';
+import logger from '../utils/logger';
 
 // fetch のモック
 global.fetch = jest.fn();
@@ -765,6 +766,62 @@ describe('AiGatewayClient', () => {
 
       const result = await client.translate('こんにちは世界', 'ja', 'zh');
       expect(result).toBe('你好世界');
+    });
+  });
+
+  describe('原文にない【】の除去', () => {
+    const mockOk = (content: string): void => {
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ choices: [{ message: { content } }] }),
+      });
+    };
+
+    it('原文にない【】が訳文に混ざった場合は取り除いて返す', async () => {
+      mockOk('ソ連崩壊後、キューバが直面した困難は北朝鮮よりはるかに深刻だった】【。');
+
+      const result = await client.translate(
+        '苏联解体后古巴面临的困难远甚于朝鲜。',
+        'zh',
+        'ja'
+      );
+
+      expect(result).toBe(
+        'ソ連崩壊後、キューバが直面した困難は北朝鮮よりはるかに深刻だった。'
+      );
+    });
+
+    it('原文に【】がある場合は訳文の【】を残す', async () => {
+      mockOk('【お知らせ】明日はメンテナンスです。');
+
+      const result = await client.translate('【通知】明天维护。', 'zh', 'ja');
+
+      expect(result).toBe('【お知らせ】明日はメンテナンスです。');
+    });
+
+    it('【】を取り除いたときは警告ログを出す', async () => {
+      const warnSpy = jest.spyOn(logger, 'warn');
+      mockOk('こんにちは】【。');
+
+      await client.translate('你好。', 'zh', 'ja');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Removed stray brackets from translation',
+        expect.objectContaining({ sourceLang: 'zh', targetLang: 'ja' })
+      );
+      warnSpy.mockRestore();
+    });
+
+    it('通常プロンプトと強化プロンプトの両方に【】を付け足さないルールが含まれる', async () => {
+      // 1回目: 検証失敗（原文と同一）→ 2回目: 強化プロンプトで成功
+      mockOk('你好世界');
+      mockOk('こんにちは世界');
+
+      await client.translate('你好世界', 'zh', 'ja');
+
+      expect(getRequestBody(0).messages[0].content).toContain('【】');
+      expect(getRequestBody(1).messages[0].content).toContain('【】');
     });
   });
 
